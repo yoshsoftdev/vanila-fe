@@ -1,0 +1,88 @@
+variables:
+  DOCKER_TAG: $CI_COMMIT_SHORT_SHA
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_TLS_CERTDIR: ''
+  DOCKER_DRIVER: overlay2
+
+stages:
+  - test
+  - build
+
+test:
+  stage: test
+  image: node:20-slim
+  before_script:
+    - 'command -v ssh-agent >/dev/null || ( apt-get update -y && apt-get install openssh-client jq curl -y )'
+    - eval $(ssh-agent -s)
+    - chmod 400 "$SSH_PRIVATE_KEY"
+    - ssh-add "$SSH_PRIVATE_KEY"
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - corepack enable
+    - corepack prepare pnpm@latest-8 --activate
+    - pnpm config set store-dir .pnpm-store
+    - pnpm set registry http://npmjs.dgos.id
+    - pnpm install
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store
+  script:
+    - echo "Testing App"
+    - pnpm lint
+    - echo "Test successfully!"
+
+build-amd64:
+  stage: build
+  image: docker:25.0.1-dind
+  services:
+    - docker:25.0.1-dind
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+    - eval $(ssh-agent -s)
+    - chmod 400 "$SSH_PRIVATE_KEY"
+    - ssh-add "$SSH_PRIVATE_KEY"
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+  script:
+    - echo "Start building App"
+    - docker build --pull --platform linux/amd64 --build-arg SHORT_SHA="$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:$DOCKER_TAG" -t "$CI_REGISTRY_IMAGE:latest" .
+    - docker push "$CI_REGISTRY_IMAGE:$DOCKER_TAG"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
+    - echo "Registry image:" $CI_REGISTRY_IMAGE:$DOCKER_TAG
+    - echo "Registry image:" $CI_REGISTRY_IMAGE:latest
+build-arm64:
+  stage: build
+  image: docker:25.0.1-dind
+  services:
+    - docker:25.0.1-dind
+  tags:
+    - macos
+  cache:
+    key:
+      files:
+        - pnpm-lock.yaml
+    paths:
+      - .pnpm-store
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+    - eval $(ssh-agent -s)
+    - chmod 400 "$SSH_PRIVATE_KEY"
+    - ssh-add "$SSH_PRIVATE_KEY"
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+  script:
+    - echo "Start building App"
+    - docker build --pull --platform linux/arm64 --build-arg DOCKER_TAG=$CI_COMMIT_SHORT_SHA -t "$CI_REGISTRY_IMAGE:arm64-$DOCKER_TAG" -t "$CI_REGISTRY_IMAGE:arm64-latest" .
+    - docker push "$CI_REGISTRY_IMAGE:arm64-$DOCKER_TAG"
+    - docker push "$CI_REGISTRY_IMAGE:arm64-latest"
+    - echo "Registry image:" $CI_REGISTRY_IMAGE:arm64-$DOCKER_TAG
+    - echo "Registry image:" $CI_REGISTRY_IMAGE:arm64-latest
